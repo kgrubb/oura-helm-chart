@@ -4,6 +4,20 @@ All notable changes to this chart are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-15
+
+### Changed
+- score raw overnight vitals (readiness temperature deviation, breathing rate, lowest hr, hrv) as robust z-scores against the 28 nights before, skipping the last 3 ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- require 2+ signals at z >= 2 with temp or breathing rate among them, so an rhr/hrv dip on its own stays `no signs`. `major` when temp plus 2 more fire, or temp alone is z >= 3 ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- drop the persistence rule, and rescore the whole history once when stored rows come from an older algorithm ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- make auth oauth only. quickstart takes `auth.clientId` / `auth.clientSecret`, and the README has the one-time authorize steps ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- lock token refreshes and reuse a token another job already refreshed, since refresh tokens are single-use and backfill can run next to the cron ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- write the token file atomically so a killed job can't truncate it ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- sync `enhanced_tag` and `rest_mode_period`, the illness labels Oura trains on (needs the `tag` scope) ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+- keep 1 finished collector job instead of 2 and 3, from #2. its `ttlSecondsAfterFinished` is left out since kube-linter rejects it next to history limits ([#4](https://github.com/kgrubb/oura-helm-chart/pull/4))
+
+
+
 ## [1.1.0] - 2026-09-02
 
 ### Added
