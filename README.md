@@ -20,7 +20,7 @@ Chart packages are signed. Verify with the [public key](https://kgrubb.github.io
 - Kubernetes 1.25+
 - Helm 4
 - A reachable PostgreSQL server
-- An [Oura personal access token](https://cloud.ouraring.com/personal-access-tokens) or OAuth client credentials
+- An [Oura OAuth application](https://cloud.ouraring.com/oauth/applications) (client ID and secret). Oura removed personal access tokens in December 2025.
 
 ## Installing the Chart
 
@@ -40,10 +40,11 @@ helm install oura kgrubb-oura/oura -n monitoring --create-namespace \
   --set postgres.bootstrap.admin.password='ADMIN_PASSWORD' \
   --set postgres.password='APP_PASSWORD' \
   --set postgres.passwordRo='RO_PASSWORD' \
-  --set auth.pat='OURA_PAT'
+  --set auth.clientId='CLIENT_ID' \
+  --set auth.clientSecret='CLIENT_SECRET'
 ```
 
-Replace the passwords and PAT. Set `postgres.host` to your Postgres service DNS name.
+Replace the passwords and OAuth credentials, then [authorize the app](#authentication) once. Set `postgres.host` to your Postgres service DNS name.
 
 ### Existing Secrets
 
@@ -53,7 +54,8 @@ kubectl -n monitoring create secret generic oura-db \
   --from-literal=password-ro='RO_PASSWORD'
 
 kubectl -n monitoring create secret generic oura-api \
-  --from-literal=OURA_PAT='OURA_PAT'
+  --from-literal=OURA_CLIENT_ID='CLIENT_ID' \
+  --from-literal=OURA_CLIENT_SECRET='CLIENT_SECRET'
 
 helm install oura kgrubb-oura/oura -n monitoring --create-namespace \
   --set postgres.host=postgres.postgres.svc.cluster.local \
@@ -91,7 +93,7 @@ helm install oura kgrubb-oura/oura -n monitoring --create-namespace -f my-values
 helm uninstall oura -n monitoring
 ```
 
-Hook Jobs are removed with the release. In OAuth mode, a token PVC kept with `helm.sh/resource-policy: keep` must be deleted separately if you no longer need it.
+Hook Jobs are removed with the release. The token PVC is kept with `helm.sh/resource-policy: keep` must be deleted separately if you no longer need it.
 
 ## Upgrading from 0.x
 
@@ -115,9 +117,8 @@ Full defaults live in [charts/oura/values.yaml](charts/oura/values.yaml). Common
 | `postgres.password` / `passwordRo` | Inline passwords when not using `existingSecret` | `""` |
 | `postgres.bootstrap.enabled` | Create database and roles on install/upgrade | `false` |
 | `postgres.bootstrap.readOnlyUser` | Optional RO role (`oura_ro`). Quickstart defaults to `oura_ro` when the chart creates the DB Secret | `""` |
-| `auth.mode` | `pat` or `oauth` | `pat` |
-| `auth.existingSecret` | Existing Oura credentials Secret | `""` |
-| `auth.pat` | Inline PAT when not using `existingSecret` | `""` |
+| `auth.existingSecret` | Existing Oura OAuth client Secret | `""` |
+| `auth.clientId` / `clientSecret` | Inline OAuth client credentials when not using `existingSecret` | `""` |
 | `dashboard.enabled` | Publish Grafana dashboard ConfigMap | `false` |
 | `dashboard.createDatasource` | Publish Grafana datasource Secret | `false` |
 | `dashboard.datasourceUid` | Grafana datasource UID referenced by the dashboard | `oura-postgres` |
@@ -126,13 +127,34 @@ Full defaults live in [charts/oura/values.yaml](charts/oura/values.yaml). Common
 
 ### Authentication
 
-PAT (default): store the token under key `OURA_PAT`, or set `auth.pat` / `auth.patKey`.
+The collector uses OAuth. It reads the client ID and secret from the auth Secret and keeps the token in `oauth_token.json` on the token PVC, refreshing it as it goes. Authorize once after install, or again if the token is lost:
 
-OAuth: set `auth.mode=oauth` and provide a Secret with client id and secret keys. The chart mounts a PVC for the refresh token JSON. Authorize the Oura app with:
+1. Open this URL in a browser, approve every scope, and copy the `code` parameter from the page Oura redirects to. `REDIRECT_URI` must match one registered on the app.
 
-```text
-email personal daily heartrate spo2 workout stress heart_health
-```
+   ```text
+   https://cloud.ouraring.com/oauth/authorize?response_type=code&client_id=CLIENT_ID&redirect_uri=REDIRECT_URI&scope=email+personal+daily+heartrate+spo2+workout+stress+heart_health+tag
+   ```
+
+2. Exchange the code for a token. Codes expire quickly, so do this right away.
+
+   ```bash
+   curl -s https://api.ouraring.com/oauth/token -d grant_type=authorization_code -d code=CODE \
+     -d redirect_uri=REDIRECT_URI -d client_id=CLIENT_ID -d client_secret=CLIENT_SECRET > oauth_token.json
+   ```
+
+3. Copy it onto the PVC as the collector's user, then run a sync:
+
+   ```bash
+   kubectl -n monitoring run oura-token --image=busybox --restart=Never \
+     --overrides='{"spec":{"securityContext":{"runAsUser":65534,"fsGroup":65534},"volumes":[{"name":"t","persistentVolumeClaim":{"claimName":"oura-token"}}],"containers":[{"name":"w","image":"busybox","command":["sleep","300"],"volumeMounts":[{"name":"t","mountPath":"/token"}]}]}}'
+   kubectl -n monitoring wait --for=condition=Ready pod/oura-token
+   kubectl -n monitoring cp oauth_token.json oura-token:/token/oauth_token.json
+   kubectl -n monitoring delete pod oura-token
+   kubectl -n monitoring create job oura-first-sync --from=cronjob/oura
+   rm oauth_token.json
+   ```
+
+The `tag` scope lets the collector sync illness tags and Rest Mode periods into `enhanced_tag` and `rest_mode_period`.
 
 ### Historical backfill
 

@@ -34,3 +34,15 @@ tests:
       - equal:
           path: spec.jobTemplate.spec.template.spec.containers[0].image
           value: ghcr.io/kgrubb/oura-collector:9.9.9
+
+  - it: keeps one finished collector job so old pods don't pile up on the token PVC
+    set:
+      postgres.existingSecret: db
+      auth.existingSecret: api
+    asserts:
+      - equal:
+          path: spec.successfulJobsHistoryLimit
+          value: 1
+      - equal:
+          path: spec.failedJobsHistoryLimit
+          value: 1

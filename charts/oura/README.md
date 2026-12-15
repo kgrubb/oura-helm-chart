@@ -9,7 +9,7 @@ See the [repository README](https://github.com/kgrubb/oura-helm-chart#readme) fo
 - Kubernetes 1.25+
 - Helm 4
 - PostgreSQL
-- Oura PAT or OAuth credentials
+- An Oura OAuth application (client ID and secret)
 
 ## Install
 
@@ -23,8 +23,11 @@ helm install oura kgrubb-oura/oura -n monitoring --create-namespace \
   --set postgres.bootstrap.admin.password='ADMIN_PASSWORD' \
   --set postgres.password='APP_PASSWORD' \
   --set postgres.passwordRo='RO_PASSWORD' \
-  --set auth.pat='OURA_PAT'
+  --set auth.clientId='CLIENT_ID' \
+  --set auth.clientSecret='CLIENT_SECRET'
 ```
+
+Then authorize the Oura app once. Steps are in the [repository README](https://github.com/kgrubb/oura-helm-chart#authentication).
 
 ## Configuration
 
@@ -34,8 +37,7 @@ helm install oura kgrubb-oura/oura -n monitoring --create-namespace \
 | `schedule` | Collector cron expression | `*/15 * * * *` |
 | `postgres.host` | PostgreSQL hostname | `postgres` |
 | `postgres.existingSecret` | DB password Secret (or set `postgres.password`) | `""` |
-| `auth.mode` | `pat` or `oauth` | `pat` |
-| `auth.existingSecret` | Oura credentials Secret (or set `auth.pat`) | `""` |
+| `auth.existingSecret` | Oura OAuth client Secret (or set `auth.clientId` and `auth.clientSecret`) | `""` |
 | `postgres.bootstrap.enabled` | Create database and roles | `false` |
 | `postgres.bootstrap.readOnlyUser` | Optional RO role. Quickstart defaults to `oura_ro` when creating the DB Secret | `""` |
 | `dashboard.enabled` | Grafana dashboard ConfigMap | `false` |

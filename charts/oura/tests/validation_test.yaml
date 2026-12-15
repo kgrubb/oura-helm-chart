@@ -20,3 +20,11 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: remove the old uv image override
+
+  - it: requires oauth client credentials without an existing Secret
+    set:
+      postgres.existingSecret: db
+      auth.clientId: only-id
+    asserts:
+      - failedTemplate:
+          errorPattern: set auth.existingSecret or auth.clientId and auth.clientSecret

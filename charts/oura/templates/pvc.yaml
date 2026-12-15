@@ -1,4 +1,4 @@
-{{- if and (eq .Values.auth.mode "oauth") .Values.persistence.enabled }}
+{{- if .Values.persistence.enabled }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

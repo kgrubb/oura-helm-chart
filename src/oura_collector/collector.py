@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ import psycopg
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from oura_collector.symptom_radar import Night, score_night
+from oura_collector.symptom_radar import ALGO, Night, score_night
 
 log = logging.getLogger("oura")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -60,21 +61,31 @@ def db() -> Connection:
 
 
 def load_token() -> Token:
-    if pat := os.environ.get("OURA_PAT"):
-        return {"access_token": pat, "pat": True}
+    if not TOKEN_PATH.exists():
+        raise RuntimeError(f"no OAuth token at {TOKEN_PATH}. Authorize the Oura app first (see README)")
     return json.loads(TOKEN_PATH.read_text())
 
 
 def save_token(tok: Token) -> None:
-    if tok.get("pat"):
-        return
-    TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_PATH.write_text(json.dumps(tok, indent=2))
+    # Write then rename, so a job killed mid-write can't leave a truncated token behind.
+    tmp = TOKEN_PATH.with_name(TOKEN_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(tok, indent=2))
+    os.replace(tmp, TOKEN_PATH)
 
 
 def refresh_token(tok: Token) -> Token:
-    if tok.get("pat"):
-        raise RuntimeError("OURA_PAT rejected (401). Rotate the personal access token")
+    # Oura refresh tokens are single-use. Lock so a backfill Job and the CronJob can't both spend
+    # the same one, and reuse the other job's token if it refreshed while we waited.
+    with open(TOKEN_PATH.with_name(TOKEN_PATH.name + ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = load_token()
+        if current.get("refresh_token") != tok.get("refresh_token"):
+            log.info("using oauth token refreshed by another job")
+            return current
+        return _refresh(tok)
+
+
+def _refresh(tok: Token) -> Token:
     body = urllib.parse.urlencode(
         {
             "grant_type": "refresh_token",
@@ -202,11 +213,11 @@ def upsert_personal(conn, tok: dict) -> dict:
     return tok
 
 
-def upsert_daily(conn, table: str, rows: list, cols: list[str], values) -> int:
+def upsert_daily(conn, table: str, rows: list, cols: list[str], values, key: str = "day") -> int:
     col_sql = ", ".join(["id", "day", *cols, "raw", "updated_at"])
     ph = ", ".join(["%s"] * (3 + len(cols))) + ", now()"
     upd = ", ".join([f"{c}=EXCLUDED.{c}" for c in ("id", *cols, "raw")]) + ", updated_at=now()"
-    sql = f"INSERT INTO {table} ({col_sql}) VALUES ({ph}) ON CONFLICT (day) DO UPDATE SET {upd}"
+    sql = f"INSERT INTO {table} ({col_sql}) VALUES ({ph}) ON CONFLICT ({key}) DO UPDATE SET {upd}"
     with conn.cursor() as cur:
         for r in rows:
             cur.execute(sql, values(r))
@@ -214,7 +225,7 @@ def upsert_daily(conn, table: str, rows: list, cols: list[str], values) -> int:
     return len(rows)
 
 
-def sync_daily(conn, tok, name: str, cols: list[str], values, table: str | None = None) -> dict:
+def sync_daily(conn, tok, name: str, cols: list[str], values, table: str | None = None, key: str = "day") -> dict:
     table = table or name
     start, today = range_start(conn, name), date.today()
     rows, tok, code = fetch_all(tok, name, {"start_date": start.isoformat(), "end_date": today.isoformat()})
@@ -224,7 +235,7 @@ def sync_daily(conn, tok, name: str, cols: list[str], values, table: str | None 
     if code >= 400:
         log.error("%s failed code=%s", name, code)
         return tok
-    n = upsert_daily(conn, table, rows, cols, values)
+    n = upsert_daily(conn, table, rows, cols, values, key)
     set_watermark(conn, name, datetime.now(UTC))
     log.info("%s upserted=%s range=%s..%s", name, n, start, today)
     return tok
@@ -392,9 +403,12 @@ def _as_float(val: Any) -> float | None:
 
 
 def compute_symptom_radar(conn, from_day: date | None = None) -> int:
-    """Score one row per readiness day, joining sleep RR when present."""
+    """Score one row per night from the main sleep's vitals and readiness temperature."""
     start = from_day or (date.today() - timedelta(days=RECENT_DAYS))
     with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM symptom_radar_daily WHERE algorithm_version <> %s LIMIT 1", (ALGO,))
+        if cur.fetchone():
+            start = date.min  # rows from an older model: rescore the whole history
         cur.execute(
             """SELECT day, type, lowest_heart_rate, average_hrv, average_breath,
                       total_sleep_duration
@@ -403,41 +417,30 @@ def compute_symptom_radar(conn, from_day: date | None = None) -> int:
         by_day: dict[date, list] = {}
         for row in cur.fetchall():
             by_day.setdefault(row[0], []).append(row)
-        cur.execute("SELECT day, temperature_deviation, temperature_trend_deviation, contributors FROM daily_readiness")
-        readiness: dict[date, tuple] = {}
-        for d, temp, _trend, raw_contrib in cur.fetchall():
-            c = raw_contrib if isinstance(raw_contrib, dict) else {}
-            readiness[d] = (temp, c)
+        cur.execute("SELECT day, temperature_deviation FROM daily_readiness")
+        temps: dict[date, Any] = dict(cur.fetchall())
 
-    days = sorted(set(readiness) | set(by_day))
     nights = []
-    for d in days:
+    for d in sorted(set(temps) | set(by_day)):
         pick = _pick_sleep(by_day.get(d, []))
-        temp, contrib = readiness.get(d, (None, {}))
-        if temp is None and not contrib and pick is None:
+        if temps.get(d) is None and pick is None:
             continue
         nights.append(
             Night(
                 day=d,
-                body_temperature=_as_float(contrib.get("body_temperature")),
-                hrv_balance=_as_float(contrib.get("hrv_balance")),
-                resting_heart_rate=_as_float(contrib.get("resting_heart_rate")),
-                recovery_index=_as_float(contrib.get("recovery_index")),
-                previous_day_activity=_as_float(contrib.get("previous_day_activity")),
-                temp=temp,
-                rr=pick[4] if pick else None,
+                temp=_as_float(temps.get(d)),
+                rr=_as_float(pick[4]) if pick else None,
+                rhr=_as_float(pick[2]) if pick else None,
+                hrv=_as_float(pick[3]) if pick else None,
             )
         )
 
     n = 0
-    prev_level: str | None = None
     with conn.cursor() as cur:
         for i, night in enumerate(nights):
             if night.day < start:
-                prev_level = score_night(night, nights[:i], prev_level)["level"]
                 continue
-            r = score_night(night, nights[:i], prev_level)
-            prev_level = r["level"]
+            r = score_night(night, nights[:i])
             cur.execute(
                 """INSERT INTO symptom_radar_daily (
                      day, level, score, n_baseline_nights, n_signals, contributors,
@@ -595,6 +598,33 @@ def main() -> None:
                 jdump(r.get("optimal_bedtime")),
                 Jsonb(r),
             ),
+        )
+        # Illness tags and rest mode: the labels Oura trained Symptom Radar on.
+        tok = sync_daily(
+            conn,
+            tok,
+            "enhanced_tag",
+            ["tag_type_code", "end_day", "start_time", "end_time", "comment", "custom_name"],
+            lambda r: (
+                r["id"],
+                r.get("start_day"),
+                r.get("tag_type_code"),
+                r.get("end_day"),
+                r.get("start_time"),
+                r.get("end_time"),
+                r.get("comment"),
+                r.get("custom_name"),
+                Jsonb(r),
+            ),
+            key="id",
+        )
+        tok = sync_daily(
+            conn,
+            tok,
+            "rest_mode_period",
+            ["end_day", "start_time", "end_time"],
+            lambda r: (r["id"], r.get("start_day"), r.get("end_day"), r.get("start_time"), r.get("end_time"), Jsonb(r)),
+            key="id",
         )
         tok = sync_sleep(conn, tok)
         tok = sync_workout(conn, tok)
