@@ -1,0 +1,55 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+annotations:
+  artifacthub.io/category: integration-delivery
+  artifacthub.io/images: |
+    - name: oura-collector
+      image: ghcr.io/kgrubb/oura-collector:2.0.0
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: source
+      url: https://github.com/kgrubb/oura-helm-chart
+    - name: support
+      url: https://github.com/kgrubb/oura-helm-chart/issues
+  artifacthub.io/signKey: |
+    fingerprint: 9D14AFA7672D09B60F1116886551521D24B1ECB3
+    url: https://kgrubb.github.io/oura-helm-chart/public.key
+apiVersion: v2
+appVersion: 2.0.0
+description: Sync Oura Ring API v2 data into PostgreSQL
+home: https://github.com/kgrubb/oura-helm-chart
+icon: https://kgrubb.github.io/oura-helm-chart/logo.svg
+keywords:
+- - oura
+- - health
+- - postgres
+- - grafana
+- - cronjob
+maintainers:
+- - email: 8471701+kgrubb@users.noreply.github.com
+  name: kgrubb
+  url: https://github.com/kgrubb
+name: oura
+sources:
+- - https://github.com/kgrubb/oura-helm-chart
+- - https://cloud.ouraring.com/v2/docs
+type: application
+version: 2.0.0
+
+...
+files:
+  oura-2.0.0.tgz: sha256:b649f7eb9a06302f34e91f3c0e6d3bc2b813334096ec1b78d57f27a85a442cf1
+-----BEGIN PGP SIGNATURE-----
+
+wsDcBAEBCgAQBQJrIVYzCRBlUVIdJLHsswAAeCoMAIWrhAE87xWCngywMtPSiPzn
+2RaWZa+Re/JNCNYvU7ebaQzn4XOvlP/3gbxf6PS8aQtQZw9lB4I83IBbOU8ANzEn
+fKIkJm6mJjz0ce5/wqn1Kz8HKH+lHinLfAuaSI0I5ZcLYW9IOFU25EHljxRf1fXN
+nEl3XgnmQMOmh8KlO0PZHimBkKH1YfreLayu1zfDOPqlutMC8A8OTy+ApE29UnLL
+LO+vhxYMfZ4rQNLH041Sahh3z7xZQosh15IzH5xJD5XIcro0un78vsvlABE0phwA
+W9XEq/APAqh89LyiybFJfX8R94GrXDhFVDvpQa+eq9mTQocD1OaZ135Gy5YbMYc/
+isrb+BOYC5MCUwTcqX/AZdxYoAiX6CYAoZTB1Rxc3sH4Lh8mPFg9OzZDMbcg6Fs7
+aiw1UUht9eTzJtVzrdef1Icu33qBgMcnWI6OTuHfNb6PeB/pnUPXixQ/q/SO/Elh
+o5Tm1UDHcmipIU5Te/LQU9WqEBfhXAbEVz7/2wTjlg==
+=2zMA
+-----END PGP SIGNATURE-----
