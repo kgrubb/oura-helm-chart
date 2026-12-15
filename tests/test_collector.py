@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from oura_collector import collector
 
 
@@ -59,3 +61,38 @@ def test_pick_sleep_falls_back_when_no_long() -> None:
     ]
     assert collector._pick_sleep(rows) == ("b", "sleep", 52, 45, 14, 2500)
     assert collector._pick_sleep([]) is None
+
+
+def test_save_token_replaces_file_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collector, "TOKEN_PATH", tmp_path / "oauth_token.json")
+    collector.save_token({"access_token": "a", "refresh_token": "r1"})
+    collector.save_token({"access_token": "b", "refresh_token": "r2"})
+    assert collector.load_token()["refresh_token"] == "r2"
+    assert [p.name for p in tmp_path.iterdir()] == ["oauth_token.json"]
+
+
+def test_refresh_reuses_token_another_job_refreshed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collector, "TOKEN_PATH", tmp_path / "oauth_token.json")
+    collector.save_token({"access_token": "new", "refresh_token": "r2"})
+    monkeypatch.setattr(collector, "_refresh", lambda tok: pytest.fail("spent a refresh token twice"))
+    assert collector.refresh_token({"access_token": "old", "refresh_token": "r1"})["access_token"] == "new"
+
+
+def test_refresh_spends_token_when_still_current(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collector, "TOKEN_PATH", tmp_path / "oauth_token.json")
+    tok = {"access_token": "old", "refresh_token": "r1"}
+    collector.save_token(tok)
+    monkeypatch.setattr(collector, "_refresh", lambda t: {**t, "access_token": "fresh"})
+    assert collector.refresh_token(tok)["access_token"] == "fresh"
+
+
+def test_load_token_missing_says_how_to_fix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collector, "TOKEN_PATH", tmp_path / "oauth_token.json")
+    with pytest.raises(RuntimeError, match="Authorize the Oura app"):
+        collector.load_token()
+
+
+def test_schema_has_illness_label_tables() -> None:
+    schema = collector.load_schema()
+    assert "CREATE TABLE IF NOT EXISTS enhanced_tag" in schema
+    assert "CREATE TABLE IF NOT EXISTS rest_mode_period" in schema

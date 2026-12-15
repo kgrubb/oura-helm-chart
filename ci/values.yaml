@@ -2,5 +2,4 @@
 postgres:
   existingSecret: ci-oura-db
 auth:
-  mode: pat
   existingSecret: ci-oura-api

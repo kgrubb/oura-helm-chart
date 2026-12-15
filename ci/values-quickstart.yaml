@@ -9,5 +9,5 @@ postgres:
     admin:
       password: admin-password
 auth:
-  mode: pat
-  pat: test-oura-pat
+  clientId: test-client-id
+  clientSecret: test-client-secret

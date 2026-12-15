@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS symptom_radar_daily (
   n_baseline_nights int NOT NULL DEFAULT 0, n_signals int NOT NULL DEFAULT 0,
   contributors jsonb NOT NULL DEFAULT '[]', summary_text text NOT NULL DEFAULT '',
   algorithm_version text NOT NULL DEFAULT 'v1', computed_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS enhanced_tag (
+  id text PRIMARY KEY, day date NOT NULL, tag_type_code text, end_day date,
+  start_time timestamptz, end_time timestamptz, comment text, custom_name text,
+  raw jsonb NOT NULL DEFAULT '{}', updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS enhanced_tag_day_idx ON enhanced_tag (day);
+CREATE TABLE IF NOT EXISTS rest_mode_period (
+  id text PRIMARY KEY, day date NOT NULL, end_day date, start_time timestamptz, end_time timestamptz,
+  raw jsonb NOT NULL DEFAULT '{}', updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS sync_state (
   resource text PRIMARY KEY, high_watermark timestamptz, updated_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE daily_activity ADD COLUMN IF NOT EXISTS sedentary_time double precision;

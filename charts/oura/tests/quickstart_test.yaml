@@ -14,7 +14,8 @@ tests:
       postgres.password: app
       postgres.passwordRo: ro
       postgres.bootstrap.admin.password: admin
-      auth.pat: pat-value
+      auth.clientId: client-id
+      auth.clientSecret: client-secret
     asserts:
       - template: serviceaccount.yaml
         isNull:
@@ -73,11 +74,18 @@ tests:
         contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
           content:
-            name: OURA_PAT
+            name: OURA_CLIENT_ID
             valueFrom:
               secretKeyRef:
                 name: RELEASE-NAME-oura-auth
-                key: OURA_PAT
+                key: OURA_CLIENT_ID
+      - template: secrets.yaml
+        documentIndex: 1
+        equal:
+          path: stringData
+          value:
+            OURA_CLIENT_ID: client-id
+            OURA_CLIENT_SECRET: client-secret
 
   - it: does not create Secrets when existingSecret is set
     templates:

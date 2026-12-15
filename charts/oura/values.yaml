@@ -13,8 +13,8 @@ imagePullSecrets: []
 schedule: "*/15 * * * *"
 timeZone: UTC
 concurrencyPolicy: Forbid
-successfulJobsHistoryLimit: 2
-failedJobsHistoryLimit: 3
+successfulJobsHistoryLimit: 1
+failedJobsHistoryLimit: 1
 activeDeadlineSeconds: 7200
 backoffLimit: 1
 
@@ -53,14 +53,13 @@ postgres:
       limits:
         memory: 128Mi
 
-# https://cloud.ouraring.com/personal-access-tokens
+# Oura OAuth app: https://cloud.ouraring.com/oauth/applications
 auth:
-  mode: pat  # pat | oauth
   existingSecret: ""
-  patKey: OURA_PAT
-  pat: ""  # used if existingSecret is unset and mode=pat
   clientIdKey: OURA_CLIENT_ID
   clientSecretKey: OURA_CLIENT_SECRET
+  clientId: ""  # used if existingSecret is unset
+  clientSecret: ""
 
 persistence:
   enabled: true

@@ -7,6 +7,4 @@ Admin Secret: {{ include "oura.adminSecretName" . }} (bootstrap hook)
 {{- if eq (include "oura.dashboardEnabled" .) "true" }}
 Dashboard datasource UID: {{ .Values.dashboard.datasourceUid }}
 {{- end }}
-{{- if eq .Values.auth.mode "oauth" }}
-OAuth token PVC: {{ include "oura.tokenPvcName" . }}
-{{- end }}
+OAuth token PVC: {{ include "oura.tokenPvcName" . }} (authorize the Oura app once to write {{ .Values.persistence.tokenFile }}, see the README)

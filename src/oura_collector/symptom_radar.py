@@ -1,6 +1,10 @@
-"""Symptom Radar v4: readiness-contributor scoring with raw temp and RR supplements.
+"""Symptom Radar v5: raw overnight vitals against a personal baseline.
 
-Approximates Oura Symptom Radar from API data. Not a replica of the on-device model.
+Oura runs the real model on the phone, so no API returns it. This follows the
+published method instead (TemPredict, Mason et al. 2022, doi:10.1038/s41598-022-07314-0):
+z-score each vital against the member's own recent nights, then flag nights where
+several move the wrong way together. Respiratory illness shows up in temperature or
+breathing rate, so an RHR/HRV dip on its own (training, alcohol, a late night) is no signs.
 """
 
 from __future__ import annotations
@@ -10,26 +14,17 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-ALGO = "v4"
+ALGO = "v5"
 BASELINE_NIGHTS = 28
 GAP_DAYS = 3
+MIN_BASELINE = 10
 MIN_NIGHTS_14D = 7
+Z_FIRE = 2.0
+Z_TEMP_MAJOR = 3.0
 
-_CONTRIBUTOR_SIGNALS = (
-    "body_temperature",
-    "hrv_balance",
-    "resting_heart_rate",
-    "recovery_index",
-    "previous_day_activity",
-)
-
-_CONTRIBUTOR_THRESHOLDS: dict[str, tuple[tuple[int, int], ...]] = {
-    "body_temperature": ((85, 0), (70, 1), (0, 2)),
-    "hrv_balance": ((85, 0), (70, 1), (0, 2)),
-    "resting_heart_rate": ((75, 0), (55, 1), (0, 2)),
-    "recovery_index": ((65, 0), (35, 1), (0, 2)),
-    "previous_day_activity": ((85, 0), (75, 1), (0, 2)),
-}
+# signal -> direction that means strain (HRV drops, the rest rise)
+_SIGNALS = {"temp": 1, "rr": 1, "rhr": 1, "hrv": -1}
+_RESPIRATORY = ("temp", "rr")
 
 _LEVEL_LABEL = {
     "none": "no signs",
@@ -42,132 +37,49 @@ _LEVEL_LABEL = {
 @dataclass(frozen=True)
 class Night:
     day: date
-    body_temperature: float | None = None
-    hrv_balance: float | None = None
-    resting_heart_rate: float | None = None
-    recovery_index: float | None = None
-    previous_day_activity: float | None = None
-    temp: float | None = None
-    rr: float | None = None
+    temp: float | None = None  # readiness temperature_deviation, degC
+    rr: float | None = None  # sleep average_breath
+    rhr: float | None = None  # sleep lowest_heart_rate
+    hrv: float | None = None  # sleep average_hrv
 
 
-def _median(xs: list[float]) -> float:
-    return float(statistics.median(xs))
+def _robust(xs: list[float]) -> tuple[float, float]:
+    med = statistics.median(xs)
+    mad = statistics.median([abs(x - med) for x in xs])
+    return med, (1.4826 * mad) if mad > 0 else statistics.pstdev(xs)
 
 
-def _sigma(xs: list[float]) -> float:
-    if len(xs) < 2:
-        return 0.0
-    med = _median(xs)
-    mad = _median([abs(x - med) for x in xs])
-    if mad > 0:
-        return 1.4826 * mad
-    return float(statistics.stdev(xs))
-
-
-def _z(value: float | None, base: list[float]) -> float | None:
-    if value is None or len(base) < 2:
-        return None
-    sig = _sigma(base)
-    if sig <= 0:
-        return 0.0
-    return (value - _median(base)) / sig
-
-
-def _contributor_points(signal: str, value: float | None) -> int:
-    if value is None:
-        return 0
-    for floor, points in _CONTRIBUTOR_THRESHOLDS.get(signal, ((85, 0), (70, 1), (0, 2))):
-        if value >= floor:
-            return points
-    return 0
-
-
-def _level(score: int, n_signals: int, ok: bool, prev_level: str | None) -> str:
-    if not ok:
-        return "insufficient_data"
-    if score >= 8 and n_signals >= 3:
-        return "major"
-    if score >= 5 and n_signals >= 2:
-        return "minor"
-    if score >= 3 and n_signals >= 2 and prev_level in ("minor", "major"):
-        return "minor"
-    return "none"
-
-
-def score_night(
-    night: Night,
-    history: list[Night],
-    prev_level: str | None = None,
-) -> dict[str, Any]:
-    gate_start = night.day - timedelta(days=13)
-    recent = [h for h in history if gate_start <= h.day < night.day]
-    ok = len(recent) >= MIN_NIGHTS_14D
-
+def score_night(night: Night, history: list[Night]) -> dict[str, Any]:
+    recent = [h for h in history if night.day - timedelta(days=13) <= h.day < night.day]
     base_end = night.day - timedelta(days=GAP_DAYS)
-    base_start = base_end - timedelta(days=BASELINE_NIGHTS - 1)
-    baseline_nights = [h for h in history if base_start <= h.day <= base_end]
-    n_base = len(baseline_nights)
+    base = [h for h in history if base_end - timedelta(days=BASELINE_NIGHTS - 1) <= h.day <= base_end]
 
-    def series(attr: str) -> list[float]:
-        return [getattr(h, attr) for h in baseline_nights if getattr(h, attr) is not None]
-
-    contrib: list[dict] = []
-    score = 0
-
-    def add(signal: str, value: float | None, points: int, **extra: Any) -> None:
-        nonlocal score
-        if points <= 0 or value is None:
-            return
-        entry: dict[str, Any] = {"signal": signal, "value": value, "points": points}
-        entry.update(extra)
-        contrib.append(entry)
-        score += points
-
-    for signal in _CONTRIBUTOR_SIGNALS:
+    fired: list[dict[str, Any]] = []
+    for signal, sign in _SIGNALS.items():
         value = getattr(night, signal)
-        add(signal, value, _contributor_points(signal, value))
+        xs = [getattr(h, signal) for h in base if getattr(h, signal) is not None]
+        if value is None or len(xs) < MIN_BASELINE:
+            continue
+        med, sig = _robust(xs)
+        z = sign * (value - med) / sig if sig > 0 else 0.0
+        if z >= Z_FIRE:
+            fired.append({"signal": signal, "value": value, "baseline": med, "z": round(z, 2)})
 
-    if (
-        night.body_temperature is not None
-        and night.hrv_balance is not None
-        and night.body_temperature < 80
-        and night.hrv_balance < 80
-    ):
-        add("pattern", 1.0, 1)
-
-    if night.temp is not None and night.body_temperature is not None:
-        tp = 0
-        if night.temp >= 0.45 and night.body_temperature < 80:
-            tp = 2
-        elif night.temp >= 0.35 and night.body_temperature < 85:
-            tp = 1
-        add("temp", night.temp, tp)
-
-    rr_b = series("rr")
-    rrz = _z(night.rr, rr_b)
-    rrp = 0
-    if night.rr is not None:
-        if rrz is not None and rrz >= 2.5:
-            rrp = 2
-        elif rrz is not None and rrz >= 2.0:
-            rrp = 1
-        add(
-            "rr",
-            night.rr,
-            rrp,
-            baseline=_median(rr_b) if rr_b else None,
-            z=round(rrz, 3) if rrz is not None else None,
-        )
-
-    fired = [c for c in contrib if c["points"] > 0]
-    level = _level(score, len(fired), ok, prev_level)
+    z_of = {c["signal"]: c["z"] for c in fired}
+    if len(recent) < MIN_NIGHTS_14D:
+        level = "insufficient_data"
+    elif len(fired) < 2 or not any(s in z_of for s in _RESPIRATORY):
+        level = "none"
+    elif ("temp" in z_of and len(fired) >= 3) or z_of.get("temp", 0) >= Z_TEMP_MAJOR:
+        level = "major"
+    else:
+        level = "minor"
 
     return {
         "day": night.day,
         "level": level,
-        "score": score if ok else 0,
-        "n_baseline_nights": n_base,
+        "score": round(sum(z_of.values())) if level != "insufficient_data" else 0,
+        "n_baseline_nights": len(base),
         "n_signals": len(fired),
         "contributors": fired,
         "summary_text": _LEVEL_LABEL[level],

@@ -88,7 +88,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "oura.createAuthSecret" -}}
-{{- ternary "true" "false" (and (empty .Values.auth.existingSecret) (eq .Values.auth.mode "pat") (ne (.Values.auth.pat | default "") "")) -}}
+{{- ternary "true" "false" (and (empty .Values.auth.existingSecret) (ne (.Values.auth.clientId | default "") "")) -}}
 {{- end -}}
 
 {{- define "oura.createAdminSecret" -}}
@@ -190,13 +190,6 @@ oura_ro
   value: {{ .Values.hrChunkDays | quote }}
 - name: OURA_PAGE_SLEEP
   value: {{ .Values.pageSleepSeconds | quote }}
-{{- if eq .Values.auth.mode "pat" }}
-- name: OURA_PAT
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "oura.authSecretName" . }}
-      key: {{ .Values.auth.patKey }}
-{{- else if eq .Values.auth.mode "oauth" }}
 - name: OURA_CLIENT_ID
   valueFrom:
     secretKeyRef:
@@ -209,9 +202,6 @@ oura_ro
       key: {{ .Values.auth.clientSecretKey }}
 - name: OURA_TOKEN_PATH
   value: {{ printf "%s/%s" .Values.persistence.mountPath .Values.persistence.tokenFile | quote }}
-{{- else }}
-{{- fail "auth.mode must be pat or oauth" }}
-{{- end }}
 {{- range $k, $v := .Values.extraEnv }}
 - name: {{ $k }}
   value: {{ $v | quote }}
@@ -221,20 +211,16 @@ oura_ro
 {{- define "oura.volumeMounts" -}}
 - name: tmp
   mountPath: /tmp
-{{- if eq .Values.auth.mode "oauth" }}
 - name: token
   mountPath: {{ .Values.persistence.mountPath }}
-{{- end }}
 {{- end -}}
 
 {{- define "oura.volumes" -}}
 - name: tmp
   emptyDir: {}
-{{- if eq .Values.auth.mode "oauth" }}
 - name: token
   persistentVolumeClaim:
     claimName: {{ include "oura.tokenPvcName" . }}
-{{- end }}
 {{- end -}}
 
 {{- define "oura.jobScheduling" -}}

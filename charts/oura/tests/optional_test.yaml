@@ -38,13 +38,13 @@ tests:
             name: BACKFILL
             value: "1"
 
-  - it: omits token PVC for PAT auth
+  - it: omits token PVC when persistence is disabled
     templates:
       - pvc.yaml
     set:
       postgres.existingSecret: db
       auth.existingSecret: api
-      auth.mode: pat
+      persistence.enabled: false
     asserts:
       - hasDocuments:
           count: 0
@@ -55,7 +55,6 @@ tests:
     set:
       postgres.existingSecret: db
       auth.existingSecret: api
-      auth.mode: oauth
       persistence.enabled: true
       persistence.storageClass: standard
     asserts:
